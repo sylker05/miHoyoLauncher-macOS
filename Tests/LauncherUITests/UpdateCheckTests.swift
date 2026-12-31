@@ -46,7 +46,7 @@ final class UpdateCheckTests: XCTestCase {
     func testGetGameBadgeWhenAccountVersionIsMissing() throws {
         var game = mhyGameState(game: mhyGame("示例", 1))
         XCTAssertEqual(game.button, "获取游戏")
-        XCTAssertEqual(game.actionSummary, "未安装")
+        XCTAssertEqual(game.actionSummary, "未安装 · 暂未获取")
         XCTAssertNil(game.versionRecord)
         game.checking = true
         XCTAssertEqual(game.actionSummary, "未安装 · 正在检查账号版本")
@@ -55,7 +55,7 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertEqual(game.actionSummary, "未安装·账号未购买该游戏")
         game.versionIssue = nil
         game.pendingIPA = URL(fileURLWithPath: "/example.ipa")
-        XCTAssertEqual(game.actionSummary, "未安装")
+        XCTAssertEqual(game.actionSummary, "未安装 · 暂未获取")
         game.pendingIPA = nil
         game.store = try mhyUpdateCheck(game, version: "2.0").store
         XCTAssertEqual(game.actionSummary, "未安装 · 账号可用版本 v2.0")

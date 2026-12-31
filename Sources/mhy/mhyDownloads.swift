@@ -69,9 +69,14 @@ enum mhyDownloads {
         var page = try await read()
         if page.items?.contains(where: { $0.id == id }) == true { return }
 
-        let pending: Bool
+        var pending = false
         do {
-            pending = try await refresh()
+            do {
+                pending = try await refresh()
+            } catch let error as mhyService.ClientError where error == .server("busy") {
+                // Another catalog refresh is already running; wait for the existing sync.
+                pending = true
+            }
             page = try await read()
             if pending {
                 for _ in 0..<10 {
@@ -97,7 +102,7 @@ enum mhyDownloads {
         guard let selected = versions.items?.first(where: { item in
             requested.map { $0 == item.version } ?? (item.latest == true)
         }), !selected.id.isEmpty, mhyGameState.versionParts(selected.version) != nil else {
-            if let requested { throw mhyError("账号可用版本列表中没有 v\(requested)，请重新选择版本或选择「最新版」。") }
+            if let requested { throw mhyError("账号可用版本列表中没有 v\(requested)，请重新选择版本。") }
             throw mhyError("下载服务未返回可下载的最新版本。")
         }
         return selected
@@ -109,9 +114,10 @@ enum mhyDownloads {
         guard state.account?.storeRegion == region else { throw mhyError("请登录所选商店区域的 Apple 账号。") }
         try await verifyPurchase(game, read: { try await client.catalog(limit: 1024) },
                                  refresh: { try await client.refreshCatalog(csrf: state.csrf) })
-        // An explicit selection may come from any page of the version picker.
+        // The picker only offers the newest page (limit 30), so reuse that warmed page
+        // instead of asking the service to resolve metadata for up to 100 old versions.
         let versions = try await client.versions(appId: String(game.storeID), csrf: state.csrf,
-                                                 allPages: requested != nil)
+                                                 limit: 30, allPages: false)
         return (try selectVersion(requested, from: versions), state.csrf)
     }
 
@@ -198,14 +204,26 @@ enum mhyDownloads {
 
         private struct MissingPackage: Error { let id: String }
 
+        static func matches(_ item: mhyService.LibraryItem, appID: String, version: String,
+                            bundleID: String?) -> Bool {
+            guard !item.id.isEmpty else { return false }
+            // Some library rows only identify the app by bundle. Never override a
+            // conflicting store ID or attach to a different build of the same game.
+            if let bundleID, let bundle = item.bundle, !bundle.isEmpty, bundle != bundleID { return false }
+            if let storeID = item.appId, !storeID.isEmpty {
+                guard storeID == appID else { return false }
+            } else {
+                guard bundleID?.isEmpty == false && item.bundle == bundleID else { return false }
+            }
+            // In-progress (and failed) transfer rows from the service list an empty
+            // version string; the display version only appears once the package is ready.
+            let listed = (item.version ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return listed.isEmpty || listed == version
+        }
+
         private func matchingItems(timeout: TimeInterval) async throws -> [mhyService.LibraryItem] {
-            try await read(timeout).filter { item in
-                guard !item.id.isEmpty, item.version == version else { return false }
-                // Some library rows only identify the app by bundle. Never override a
-                // conflicting store ID or attach to a different build of the same game.
-                if let bundleID, let bundle = item.bundle, !bundle.isEmpty, bundle != bundleID { return false }
-                if let storeID = item.appId, !storeID.isEmpty { return storeID == appID }
-                return bundleID?.isEmpty == false && item.bundle == bundleID
+            try await read(timeout).filter {
+                Self.matches($0, appID: appID, version: version, bundleID: bundleID)
             }
         }
 

@@ -183,7 +183,9 @@ final class mhyAccount: ObservableObject {
               state.account?.email.caseInsensitiveCompare(profile.email) == .orderedSame else {
             throw mhyError("账号或商店区域已变更，请重新查询版本。")
         }
-        let page = try await service.versions(appId: String(appID), csrf: state.csrf, allPages: true)
+        // Only the newest page is needed for the picker: resolving a full history's metadata
+        // on a first lookup is slow and can time out or be cancelled by the user.
+        let page = try await service.versions(appId: String(appID), csrf: state.csrf, limit: 30, allPages: false)
         try Task.checkCancellation()
         guard selected == profile else { throw CancellationError() }
         return Self.versionChoices(from: page)
@@ -191,11 +193,14 @@ final class mhyAccount: ObservableObject {
 
     nonisolated static func versionChoices(from page: mhyService.VersionPage) -> [String] {
         var seen = Set<String>()
-        return (page.items ?? []).compactMap { item in
+        var latest: [String] = []
+        var other: [String] = []
+        for item in page.items ?? [] {
             guard !item.id.isEmpty, mhyGameState.versionParts(item.version) != nil,
-                  seen.insert(item.version).inserted else { return nil }
-            return item.version
+                  seen.insert(item.version).inserted else { continue }
+            if item.latest == true { latest.append(item.version) } else { other.append(item.version) }
         }
+        return latest + other
     }
 
     func login(email: String, password: String, code: String) async {

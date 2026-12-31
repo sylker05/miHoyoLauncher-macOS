@@ -31,6 +31,17 @@ final class AppleCatalogTests: XCTestCase {
         XCTAssertTrue(refreshed)
     }
 
+    func testBusyRefreshWaitsForExistingSyncInsteadOfFailing() async throws {
+        let stale = try page(#"{"total":1,"items":[{"id":"142"}]}"#)
+        let current = try page(#"{"total":1,"items":[{"id":"42"}]}"#)
+        var refreshed = false
+        try await mhyDownloads.verifyPurchase(game, read: { refreshed ? current : stale }, refresh: {
+            refreshed = true
+            throw mhyService.ClientError.server("busy")
+        })
+        XCTAssertTrue(refreshed)
+    }
+
     func testOnlyAnExplicitlyEmptySyncedCatalogConfirmsNoPurchases() async throws {
         for json in [#"{"total":0,"items":[]}"#, #"{"total":0}"#, #"{"items":[]}"#] {
             let catalog = try page(json)

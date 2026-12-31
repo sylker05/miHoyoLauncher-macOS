@@ -163,7 +163,7 @@ public final class mhyService: @unchecked Sendable {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.timeoutIntervalForRequest = 120
-        config.timeoutIntervalForResource = 300
+        config.timeoutIntervalForResource = 600
         self.session = URLSession(configuration: config)
     }
 
@@ -508,7 +508,9 @@ public final class mhyService: @unchecked Sendable {
         func read(revision: String, cursor: String) async throws -> VersionPage {
             let body: [String: Any] = ["move": cursor.isEmpty ? "" : "next", "revision": revision,
                                        "cursor": cursor, "limit": limit]
-            let (data, http) = try await send("POST", "/api/catalog/\(appId)/versions", body: body, csrf: csrf)
+            // A first lookup can resolve metadata for a whole page of versions on Apple's side,
+            // which legitimately takes longer than ordinary API calls (server limit: 3 minutes).
+            let (data, http) = try await send("POST", "/api/catalog/\(appId)/versions", body: body, csrf: csrf, timeout: 300)
             guard http.statusCode == 200 else { throw serverError(from: data, status: http.statusCode) }
             return try decode(VersionPage.self, from: data)
         }

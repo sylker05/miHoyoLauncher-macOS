@@ -42,13 +42,14 @@ struct mhyActionStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: game ? mhyTheme.actionRadius : 8)
         // Official HyvLaunchButton: 188×56 capsule, 18/700 label, gold by default,
         // dark hover/pressed pills with gold label, no drop shadow.
-        let dialogFill = !enabled || configuration.isPressed ? mhyTheme.goldPressed
-            : (hovered ? mhyTheme.goldHover : mhyTheme.gold)
+        let dialogFill = !enabled ? mhyTheme.outline.opacity(0.35)
+            : (configuration.isPressed ? mhyTheme.goldPressed : (hovered ? mhyTheme.goldHover : mhyTheme.gold))
         let gameFill = !enabled ? mhyTheme.gold
             : (configuration.isPressed ? mhyTheme.launchPressed
                : (hovered ? mhyTheme.panelSecondary : mhyTheme.gold))
         let fill = game ? gameFill : dialogFill
-        let dialogForeground = (primary ? mhyTheme.ink : mhyTheme.secondaryLabel).opacity(enabled ? 1 : 0.36)
+        let dialogForeground = enabled ? (primary ? mhyTheme.ink : mhyTheme.secondaryLabel)
+            : mhyTheme.secondaryLabel.opacity(0.55)
         let gameForeground = !enabled ? mhyTheme.ink.opacity(0.36)
             : (configuration.isPressed || hovered ? mhyTheme.gold : mhyTheme.ink)
         let foreground = game ? gameForeground : dialogForeground

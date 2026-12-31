@@ -696,34 +696,51 @@ private struct mhyVersionPicker: View {
     let context: mhyAcquisitionSelection.VersionContext
     @ObservedObject var account: mhyAccount
     @Binding var selection: mhyAcquisitionSelection
+    @Binding var loadedContext: mhyAcquisitionSelection.VersionContext?
     @State private var presented = false
     @State private var versions: [String]?
     @State private var issue: String?
+    @State private var loadToken = 0
 
     private var requestedVersion: String? { selection.options.requestedVersion }
+    private var fieldValue: String { requestedVersion ?? "-" }
+    private static let unavailableMessage = "请先在苹果商店获取该游戏后才能获取版本号"
 
     private func load() async {
         guard let appID = context.appID else { return }
         do {
             let values = try await account.availableVersions(appID: appID, region: context.region, accountID: context.accountID)
-            guard !Task.isCancelled, presented, account.selected?.id == context.accountID else { return }
+            let current = selection.versionContext(accountID: account.selected?.id)
+            guard !Task.isCancelled, context == current, account.selected?.id == context.accountID else { return }
             selection.reconcileVersion(with: values, from: context, accountID: account.selected?.id)
-            if values.isEmpty { issue = "无" }
-            else { versions = values }
+            if values.isEmpty {
+                issue = Self.unavailableMessage
+                if loadedContext == context { loadedContext = nil }
+            } else {
+                versions = values
+                if selection.options.requestedVersion == nil,
+                   let latest = values.first {
+                    selection.setVersion(latest, from: context, accountID: account.selected?.id)
+                }
+                loadedContext = context
+            }
         } catch {
-            guard !Task.isCancelled, presented, account.selected?.id == context.accountID else { return }
-            issue = (error as? mhyService.ClientError) == .server("not_found") ? "无" : error.localizedDescription
+            let current = selection.versionContext(accountID: account.selected?.id)
+            guard !Task.isCancelled, context == current, account.selected?.id == context.accountID else { return }
+            issue = (error as? mhyService.ClientError) == .server("not_found")
+                ? Self.unavailableMessage : error.localizedDescription
+            if loadedContext == context { loadedContext = nil }
         }
     }
 
-    private func choice(_ version: String?) -> some View {
+    private func choice(_ version: String) -> some View {
         let selected = requestedVersion == version
         return Button {
             selection.setVersion(version, from: context, accountID: account.selected?.id)
             presented = false
         } label: {
             HStack {
-                Text(version ?? "最新版").lineLimit(1)
+                Text(version).lineLimit(1)
                 Spacer()
                 if selected { Image(systemName: "checkmark").foregroundStyle(mhyTheme.gold) }
             }
@@ -733,17 +750,20 @@ private struct mhyVersionPicker: View {
     }
 
     var body: some View {
-        mhyStoreField(title: "版本号", value: requestedVersion ?? "最新版", icon: "chevron.up.chevron.down") {
+        mhyStoreField(title: "版本号", value: fieldValue, icon: "chevron.up.chevron.down") {
             // The store can add or remove versions even when the account and product stay the same.
             versions = nil
             issue = nil
             presented = true
+            loadToken += 1
         }
         .disabled(context.appID == nil || account.busy || account.verification)
+        .task(id: loadToken) {
+            guard loadToken > 0 else { return }
+            await load()
+        }
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(spacing: 4) {
-                choice(nil)
-                Divider()
                 if let versions {
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -752,10 +772,9 @@ private struct mhyVersionPicker: View {
                     }.frame(height: min(256, CGFloat(versions.count) * 32))
                 } else if let issue {
                     Text(issue).fixedSize(horizontal: false, vertical: true).padding(8)
-                    Button("重试") { self.issue = nil }.padding(.bottom, 8)
+                    Button("重试") { self.issue = nil; loadToken += 1 }.padding(.bottom, 8)
                 } else {
-                    // Only an open dropdown owns a request. Closing it cancels the task.
-                    ProgressView("正在获取可用版本…").padding(12).task { await load() }
+                    ProgressView("正在获取可用版本…").padding(12)
                 }
             }
             .padding(4).frame(width: 280)
@@ -773,6 +792,7 @@ struct mhyAcquireView: View {
     @State private var refreshedIndex: Int?
     @State private var showSearch = false
     @State private var selection: mhyAcquisitionSelection
+    @State private var loadedVersionContext: mhyAcquisitionSelection.VersionContext?
 
     init(index: Int, library: mhyLibrary, account: mhyAccount) {
         self.index = index
@@ -782,6 +802,10 @@ struct mhyAcquireView: View {
     }
 
     private var options: mhyAcquisition { selection.options }
+    private var versionsReady: Bool {
+        let context = selection.versionContext(accountID: account.selected?.id)
+        return loadedVersionContext == context && options.requestedVersion != nil
+    }
     private var needsLoginForm: Bool {
         showLogin || account.selected == nil || account.selected?.needsLogin == true || account.verification
     }
@@ -799,7 +823,8 @@ struct mhyAcquireView: View {
                     .buttonStyle(mhyActionStyle()).fixedSize()
             }
             HStack(spacing: 12) {
-                mhyVersionPicker(context: context, account: account, selection: $selection).id(context)
+                mhyVersionPicker(context: context, account: account, selection: $selection,
+                                 loadedContext: $loadedVersionContext).id(context)
                 Picker("商店区域", selection: Binding(
                     get: { options.region }, set: { selection.changeRegion($0) }
                 )) {
@@ -900,7 +925,7 @@ struct mhyAcquireView: View {
                     }
                 }
                 .buttonStyle(mhyActionStyle(primary: true))
-                .disabled(library.busy || account.busy)
+                .disabled(library.busy || account.busy || (local == nil && !versionsReady))
                 .keyboardShortcut(.defaultAction)
                 .alert(local == nil ? "尚不能开始下载" : "尚不能安装", isPresented: $showIssue) {
                     Button("确定", role: .cancel) {}

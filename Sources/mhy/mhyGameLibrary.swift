@@ -84,7 +84,7 @@ struct mhyGameState {
         if checking { return local + " · 正在检查账号版本" }
         if versionIssue == .saveFailed { return local + (latest.map { " · 上次 v" + $0 } ?? "") + " · 版本信息保存失败" }
         if versionIssue == .unavailable, let latest { return local + " · 上次 v\(latest)" }
-        guard let latest else { return local }
+        guard let latest else { return local == "未安装" ? "未安装 · 暂未获取" : local }
         guard let available = Self.versionParts(latest) else { return local + " · 账号版本无效" }
         if available == localParts { return local }
         return local + " · 账号可用版本 v" + latest
