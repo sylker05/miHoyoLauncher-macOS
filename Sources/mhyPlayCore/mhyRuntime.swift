@@ -16,7 +16,7 @@ package enum mhyRuntime {
     }
 
     package static func installed() -> [mhyInstalledGame] {
-        mhyInstallation.all().compactMap(\.readyGame)
+        mhyInstallation.discover().compactMap(\.readyGame)
     }
 
     private static func verifiedFolders(_ game: mhyInstalledGame) throws -> mhyGameFolders {

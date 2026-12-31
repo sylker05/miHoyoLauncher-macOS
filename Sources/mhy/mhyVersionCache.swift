@@ -68,3 +68,45 @@ struct mhyVersionCache {
         try PropertyListEncoder().encode(updated).write(to: file, options: .atomic)
     }
 }
+
+/// Picker choices from earlier lookups. The local service may need to resolve Apple
+/// metadata for a whole page on its first query, so showing the last known list
+/// immediately (and refreshing it in the background) keeps reopening the picker instant.
+struct mhyVersionListCache {
+    struct Entry: Codable, Equatable {
+        let versions: [String]
+        let savedAt: Date
+    }
+
+    let file: URL
+    private let entries: [String: Entry]
+
+    init(accountID: UUID) {
+        file = mhyPaths.root.appendingPathComponent("Versions", isDirectory: true)
+            .appendingPathComponent(accountID.uuidString + "-lists.plist")
+        if mhyPaths.contains(file), let data = try? Data(contentsOf: file),
+           let decoded = try? PropertyListDecoder().decode([String: Entry].self, from: data) {
+            entries = decoded
+        } else {
+            entries = [:]
+        }
+    }
+
+    static func key(appID: Int64, region: String) -> String { "\(region).\(appID)" }
+
+    subscript(appID: Int64, region: String) -> [String]? {
+        entries[Self.key(appID: appID, region: region)]?.versions
+    }
+
+    static func save(_ versions: [String], appID: Int64, region: String, accountID: UUID) throws {
+        guard !versions.isEmpty else { return }
+        let current = Self(accountID: accountID)
+        let key = Self.key(appID: appID, region: region)
+        guard current.entries[key]?.versions != versions else { return }
+        var updated = current.entries
+        updated[key] = Entry(versions: versions, savedAt: Date())
+        try mhyPaths.create(current.file.deletingLastPathComponent())
+        try mhyPaths.require(current.file, allowMissing: true)
+        try PropertyListEncoder().encode(updated).write(to: current.file, options: .atomic)
+    }
+}

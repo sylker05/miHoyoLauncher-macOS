@@ -706,27 +706,49 @@ private struct mhyVersionPicker: View {
     private var fieldValue: String { requestedVersion ?? "-" }
     private static let unavailableMessage = "请先在苹果商店获取该游戏后才能获取版本号"
 
+    private func apply(_ values: [String], context: mhyAcquisitionSelection.VersionContext) -> Bool {
+        let current = selection.versionContext(accountID: account.selected?.id)
+        guard context == current, account.selected?.id == context.accountID else { return false }
+        selection.reconcileVersion(with: values, from: context, accountID: account.selected?.id)
+        if values.isEmpty {
+            versions = nil
+            issue = Self.unavailableMessage
+            if loadedContext == context { loadedContext = nil }
+        } else {
+            versions = values
+            issue = nil
+            if selection.options.requestedVersion == nil,
+               let latest = values.first {
+                selection.setVersion(latest, from: context, accountID: account.selected?.id)
+            }
+            loadedContext = context
+        }
+        return true
+    }
+
     private func load() async {
         guard let appID = context.appID else { return }
+        let accountID = account.selected?.id
+        if let cached = account.cachedVersions(appID: appID, region: context.region, accountID: accountID) {
+            guard apply(cached.versions, context: context) else { return }
+            // Choices cached by an earlier launch are shown right away; refresh them
+            // quietly and reconcile if the store list has changed since then.
+            guard !cached.fresh else { return }
+            if let values = try? await account.availableVersions(appID: appID, region: context.region,
+                                                                 accountID: context.accountID, refreshing: true),
+               !Task.isCancelled {
+                _ = apply(values, context: context)
+            }
+            return
+        }
         do {
             let values = try await account.availableVersions(appID: appID, region: context.region, accountID: context.accountID)
-            let current = selection.versionContext(accountID: account.selected?.id)
-            guard !Task.isCancelled, context == current, account.selected?.id == context.accountID else { return }
-            selection.reconcileVersion(with: values, from: context, accountID: account.selected?.id)
-            if values.isEmpty {
-                issue = Self.unavailableMessage
-                if loadedContext == context { loadedContext = nil }
-            } else {
-                versions = values
-                if selection.options.requestedVersion == nil,
-                   let latest = values.first {
-                    selection.setVersion(latest, from: context, accountID: account.selected?.id)
-                }
-                loadedContext = context
-            }
+            guard !Task.isCancelled else { return }
+            _ = apply(values, context: context)
         } catch {
             let current = selection.versionContext(accountID: account.selected?.id)
             guard !Task.isCancelled, context == current, account.selected?.id == context.accountID else { return }
+            versions = nil
             issue = (error as? mhyService.ClientError) == .server("not_found")
                 ? Self.unavailableMessage : error.localizedDescription
             if loadedContext == context { loadedContext = nil }
@@ -808,6 +830,12 @@ struct mhyAcquireView: View {
     }
     private var needsLoginForm: Bool {
         showLogin || account.selected == nil || account.selected?.needsLogin == true || account.verification
+    }
+    // Changes when the product, region or account changes, or once the account is
+    // free again after login/other requests, so the warm-up below can run then.
+    private var prefetchKey: String {
+        let context = selection.versionContext(accountID: account.selected?.id)
+        return "\(context.region)|\(context.bundleID)|\(context.appID ?? 0)|\(context.accountID?.uuidString ?? "")|\(account.busy)|\(account.verification)"
     }
 
     private var gameOptions: some View {
@@ -944,6 +972,11 @@ struct mhyAcquireView: View {
             await library.refreshPackages()
             guard !Task.isCancelled else { return }
             refreshedIndex = index
+        }
+        .task(id: prefetchKey) {
+            let context = selection.versionContext(accountID: account.selected?.id)
+            guard let appID = context.appID else { return }
+            account.prefetchVersions(appID: appID, region: context.region, accountID: context.accountID)
         }
     }
 }

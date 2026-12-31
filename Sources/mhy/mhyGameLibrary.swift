@@ -173,7 +173,7 @@ final class mhyLibrary: ObservableObject {
 
     private func restoreVersions(for accountID: UUID?, selected: Int) {
         let cache = accountID.map(mhyVersionCache.init(accountID:))
-        let apps = mhyInstallation.all()
+        let apps = mhyInstallation.discover()
         var restored = games
         for index in loadOrder(selected: selected) {
             var state = restored[index]
@@ -210,7 +210,7 @@ final class mhyLibrary: ObservableObject {
     }
 
     func scan() {
-        let apps = mhyInstallation.all()
+        let apps = mhyInstallation.discover()
         for index in loadOrder(selected: account.preferences.game) {
             let state = games[index]
             let updated = withLocalState(state, apps: apps)
@@ -326,7 +326,7 @@ final class mhyLibrary: ObservableObject {
             var updated = games[index]
             updated.store = result?.store
             updated.versionIssue = result == nil ? .notPurchased : nil
-            games[index] = withLocalState(updated, apps: mhyInstallation.all())
+            games[index] = withLocalState(updated, apps: mhyInstallation.discover())
         }
         if !automatic { message = result?.message(installed: games[index].installation?.version) ?? purchaseHint }
     }
@@ -466,7 +466,7 @@ final class mhyLibrary: ObservableObject {
         try? FileManager.default.removeItem(at: reportJSON)
 
         report(index, "安装中")
-        let previousInstallation = mhyInstallation.all().first { $0.id == app.id }
+        let previousInstallation = mhyInstallation.discover().first { $0.id == app.id }
         let targetContainer = previousInstallation?.folders.item(.containers) ?? mhyGameDataMigration.containerDirectory(for: app.id)
         let freshInstall = previousInstallation == nil && !FileManager.default.fileExists(atPath: targetContainer.path)
         try await mhyRuntime.install(outcome.outputURL, expected: app)
@@ -673,7 +673,7 @@ final class mhyLibrary: ObservableObject {
         }
         try cleanup.checkSource()
         report(index, "安装中")
-        let previousInstallation = mhyInstallation.all().first { $0.id == app.id }
+        let previousInstallation = mhyInstallation.discover().first { $0.id == app.id }
         let targetContainer = previousInstallation?.folders.item(.containers) ?? mhyGameDataMigration.containerDirectory(for: app.id)
         let freshInstall = previousInstallation == nil && !FileManager.default.fileExists(atPath: targetContainer.path)
         try await mhyRuntime.install(file, expected: app)

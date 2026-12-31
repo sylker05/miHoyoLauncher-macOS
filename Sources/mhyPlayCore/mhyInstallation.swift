@@ -102,6 +102,46 @@ package struct mhyInstallation: Codable, Equatable {
         return names.filter { $0.hasSuffix(".plist") }.compactMap { try? load(String($0.dropLast(6))) }
     }
 
+    // The Applications folder is authoritative: an app that is already there
+    // without a receipt (records cleared, restored backup, manual copy) is still an
+    // installed game. Adopt it instead of making the library claim it is missing.
+    @discardableResult
+    package static func adoptExisting(in directory: URL = mhyPaths.applications) -> [Self] {
+        let fm = FileManager.default
+        guard directory.standardizedFileURL.path == mhyPaths.applications.path,
+              mhyPaths.contains(directory),
+              let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return [] }
+        var adopted: [Self] = []
+        for name in names.sorted() where name.hasSuffix(".app") && !name.hasPrefix(".") {
+            let bundle = directory.appendingPathComponent(name, isDirectory: true)
+            guard mhyPaths.contains(bundle), let info = try? mhyAppInfo.read(bundle),
+                  name == info.id + ".app",
+                  (try? mhyInstalledGame(info: info, url: bundle).check()) != nil else { continue }
+            guard !fm.fileExists(atPath: receiptURL(info.id).path) else { continue }
+            var paths = mhyGameFolders(id: info.id)
+            paths.applications = directory
+            do {
+                // A restored app may not have its data directory yet; seed it like a new install.
+                if !fm.fileExists(atPath: paths.directory.path) {
+                    try mhyPaths.create(paths.dataDirectory)
+                }
+                let entry = try record(paths, version: info.version)
+                try entry.save()
+                adopted.append(entry)
+            } catch {
+                continue
+            }
+        }
+        return adopted
+    }
+
+    /// Installed games known to the launcher, first adopting valid apps that exist
+    /// in `Applications` without an installation receipt.
+    package static func discover() -> [Self] {
+        _ = adoptExisting()
+        return all()
+    }
+
     private static func volumeID(_ url: URL) -> String? {
         try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
     }

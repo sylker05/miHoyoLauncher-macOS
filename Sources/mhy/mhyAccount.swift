@@ -56,6 +56,13 @@ final class mhyAccount: ObservableObject {
     private var pending: mhyProfile?
     private var signedIn: mhyProfile?
     private var nicknameChecked = Set<UUID>()
+    private struct VersionKey: Hashable {
+        let accountID: UUID
+        let region: String
+        let appID: Int64
+    }
+    private var versionResults: [VersionKey: [String]] = [:]
+    private var versionRequests: [VersionKey: Task<[String], Error>] = [:]
 
     init() {
         do {
@@ -169,12 +176,64 @@ final class mhyAccount: ObservableObject {
         return service
     }
 
+    /// Last known picker choices: this session's result is fresh, a result saved by an
+    /// earlier launch should be shown immediately and refreshed in the background.
+    func cachedVersions(appID: Int64, region: String, accountID: UUID?) -> (versions: [String], fresh: Bool)? {
+        guard let accountID, appID > 0 else { return nil }
+        let key = VersionKey(accountID: accountID, region: region, appID: appID)
+        if let versions = versionResults[key] { return (versions, true) }
+        if let versions = mhyVersionListCache(accountID: accountID)[appID, region], !versions.isEmpty {
+            return (versions, false)
+        }
+        return nil
+    }
+
+    /// Start resolving versions as soon as the acquisition sheet is shown, without
+    /// selecting a version or changing what the sheet displays. When the user later
+    /// clicks the version field, the result is already cached or still in flight.
+    func prefetchVersions(appID: Int64, region: String, accountID: UUID?) {
+        guard let accountID, appID > 0, selected?.id == accountID, !busy, !verification else { return }
+        let key = VersionKey(accountID: accountID, region: region, appID: appID)
+        if versionResults[key] != nil || versionRequests[key] != nil { return }
+        if let cached = mhyVersionListCache(accountID: accountID)[appID, region], !cached.isEmpty { return }
+        Task { [weak self] in
+            _ = try? await self?.availableVersions(appID: appID, region: region, accountID: accountID)
+        }
+    }
+
     /// Fetch every valid version returned for the selected App Store product.
-    func availableVersions(appID: Int64, region: String, accountID: UUID?) async throws -> [String] {
+    /// Pass `refreshing: true` to bypass this session's cached choices.
+    func availableVersions(appID: Int64, region: String, accountID: UUID?,
+                           refreshing: Bool = false) async throws -> [String] {
         guard appID > 0 else { throw mhyError("所选游戏没有有效的商店商品编号。") }
         guard let profile = selected, profile.id == accountID else {
             throw mhyError("请先选择与商店区域一致的 Apple 账号。")
         }
+        try Task.checkCancellation()
+        let key = VersionKey(accountID: profile.id, region: region, appID: appID)
+        if !refreshing, let cached = versionResults[key] { return cached }
+        if let pending = versionRequests[key] {
+            return try await pending.value
+        }
+        // The request is shared by prefetch and the picker, and is not tied to the
+        // lifetime of the popover: closing the picker must not cancel a lookup.
+        let request = Task { [self] in
+            try await fetchVersions(appID: appID, region: region, profile: profile)
+        }
+        versionRequests[key] = request
+        do {
+            let versions = try await request.value
+            versionResults[key] = versions
+            try? mhyVersionListCache.save(versions, appID: appID, region: region, accountID: profile.id)
+            if versionRequests[key] == request { versionRequests[key] = nil }
+            return versions
+        } catch {
+            if versionRequests[key] == request { versionRequests[key] = nil }
+            throw error
+        }
+    }
+
+    private func fetchVersions(appID: Int64, region: String, profile: mhyProfile) async throws -> [String] {
         try Task.checkCancellation()
         let service = try await session(region: region)
         try Task.checkCancellation()
