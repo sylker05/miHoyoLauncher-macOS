@@ -1,0 +1,13 @@
+PlayTools & AKInterface — modified standalone edition (2026-12-31)
+Upstream: https://github.com/PlayCover/PlayTools, revision fbc88801b63c791e4ef597a2746676c69864ccc6, AGPL-3.0.
+Changes: private settings, Simplified Chinese Metal HUD menus and configuration panel, direct mouse input
+and native keyboard. Per-launch iOS model for uname.machine and read-only hw.machine
+queries. No key mapping/editor, shared PlayCover container, Discord or keychain overrides.
+Native controller enumeration at launch, on focus and on connection changes, with
+per-launch aggregate counts. No controller remapping or interception of game callbacks.
+Only explicitly enabled, content-verified plugins load. Plugin status reporting and
+optional native full screen. With Unity Desktop Mode loaded, leave native pointer
+preferences intact, refresh on focus/hover return and skip mouse-to-touch translation.
+Resizable windows use the visible content area below the title bar for display and mouse input.
+Source and build script: Source.tar.gz. Rebuild with Xcode using
+python3 -I build_playtools.py --local . /path/to/new/output

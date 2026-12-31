@@ -1,0 +1,379 @@
+diff --git a/applekit/internal/grandslam/userinfo.go b/applekit/internal/grandslam/userinfo.go
+index 7f2382d..f8faae7 100644
+--- a/applekit/internal/grandslam/userinfo.go
++++ b/applekit/internal/grandslam/userinfo.go
+@@ -14,21 +14,38 @@ const (
+ 	fetchUserInfoEndpoint = "https://gsa.apple.com/grandslam/GsService2/fetchUserInfo"
+ )
+ 
++// UserProfile is the account identity returned by GrandSlam fetchUserInfo.
++type UserProfile struct {
++	Logins    []string
++	FirstName string
++	LastName  string
++}
++
+ // FetchUserInfo queries GrandSlam fetchUserInfo using the account's heartbeat token
+ // and returns deduplicated sign-in identifiers (excluding recovery/2FA phones and forwardTo).
+ func (s Service) FetchUserInfo(ctx context.Context, adsid, hbToken string, cpd map[string]any) ([]string, error) {
+-	if err := s.validateHeartbeat(adsid, hbToken); err != nil {
++	profile, err := s.FetchUserInfoProfile(ctx, adsid, hbToken, cpd)
++	if err != nil {
+ 		return nil, err
+ 	}
++	return profile.Logins, nil
++}
++
++// FetchUserInfoProfile queries GrandSlam fetchUserInfo and returns the account's
++// current name alongside its sign-in identifiers.
++func (s Service) FetchUserInfoProfile(ctx context.Context, adsid, hbToken string, cpd map[string]any) (UserProfile, error) {
++	if err := s.validateHeartbeat(adsid, hbToken); err != nil {
++		return UserProfile{}, err
++	}
+ 	reqCtx := httpx.WithOperation(httpx.WithProfile(ctx, httpx.AuthKit), "grandslam_userinfo")
+ 	headers, err := s.authKitHeaders(reqCtx, cpd)
+ 	if err != nil {
+-		return nil, err
++		return UserProfile{}, err
+ 	}
+ 	httpx.DelHeader(headers, "Content-Type")
+ 	statusCode, raw, err := s.doHeartbeatRequest(reqCtx, http.MethodGet, fetchUserInfoEndpoint, "fetchUserInfo", adsid, hbToken, headers, nil, "fetchUserInfo")
+ 	if err != nil {
+-		return nil, err
++		return UserProfile{}, err
+ 	}
+ 	defer clear(raw)
+ 
+@@ -40,18 +57,20 @@ func (s Service) FetchUserInfo(ctx context.Context, adsid, hbToken string, cpd m
+ 		ReachableEmails []string       `plist:"reachableEmails"`
+ 		AccountAliases  []string       `plist:"accountAliases"`
+ 		LoginHandles    []string       `plist:"loginHandles"`
++		FirstName       string         `plist:"firstName"`
++		LastName        string         `plist:"lastName"`
+ 	}
+ 	_, decodeErr := plistutil.Unmarshal(raw, &doc)
+ 	if decodeErr == nil {
+ 		if code := gsErrorCode(doc.Status, doc.Ec); code != 0 {
+-			return nil, &StatusError{HttpStatus: statusCode, Status: Status{Code: code}}
++			return UserProfile{}, &StatusError{HttpStatus: statusCode, Status: Status{Code: code}}
+ 		}
+ 	}
+ 	if statusCode != http.StatusOK {
+-		return nil, &HttpError{StatusCode: statusCode}
++		return UserProfile{}, &HttpError{StatusCode: statusCode}
+ 	}
+ 	if decodeErr != nil {
+-		return nil, &httpx.DiagnosticError{
++		return UserProfile{}, &httpx.DiagnosticError{
+ 			Message: "grandslam: invalid userinfo plist",
+ 			Detail:  fmt.Sprintf("invalid_body body=%s bytes=%d", httpx.BodyFormat(raw), len(raw)),
+ 		}
+@@ -69,5 +88,9 @@ func (s Service) FetchUserInfo(ctx context.Context, adsid, hbToken string, cpd m
+ 			}
+ 		}
+ 	}
+-	return out, nil
++	return UserProfile{
++		Logins:    out,
++		FirstName: strings.TrimSpace(doc.FirstName),
++		LastName:  strings.TrimSpace(doc.LastName),
++	}, nil
+ }
+diff --git a/applekit/internal/grandslam/userinfo_test.go b/applekit/internal/grandslam/userinfo_test.go
+index 563ab18..cc40ed2 100644
+--- a/applekit/internal/grandslam/userinfo_test.go
++++ b/applekit/internal/grandslam/userinfo_test.go
+@@ -35,6 +35,8 @@ func TestFetchUserInfoParsesHandlesAndExcludesNonLoginContacts(t *testing.T) {
+ 	<key>reachableEmails</key><array><string>alias@example.test</string><string> </string></array>
+ 	<key>accountAliases</key><array><string>second@example.test</string></array>
+ 	<key>loginHandles</key><array><string>79017543267</string></array>
++	<key>firstName</key><string>Alice</string>
++	<key>lastName</key><string>Tester</string>
+ 	<key>additionalInfo</key><dict>
+ 		<key>phoneNumbers</key><array><dict>
+ 			<key>phoneNumber</key><string>8 (999) 111-22-33</string>
+@@ -86,6 +88,10 @@ func TestFetchUserInfoParsesHandlesAndExcludesNonLoginContacts(t *testing.T) {
+ 	if !slices.Equal(got, wantLogins) {
+ 		t.Fatalf("FetchUserInfo() = %v, want %v", got, wantLogins)
+ 	}
++	profile, err := svc.FetchUserInfoProfile(context.Background(), "001186-10-synth", "hb-secret", testUserInfoCpd())
++	if err != nil || profile.FirstName != "Alice" || profile.LastName != "Tester" || !slices.Equal(profile.Logins, wantLogins) {
++		t.Fatalf("FetchUserInfoProfile() = %+v, %v", profile, err)
++	}
+ }
+ 
+ func TestFetchUserInfoErrors(t *testing.T) {
+diff --git a/applekit/userinfo.go b/applekit/userinfo.go
+index 831701a..92ed172 100644
+--- a/applekit/userinfo.go
++++ b/applekit/userinfo.go
+@@ -133,6 +133,33 @@ func (c *Client) HeartbeatCredentials() HeartbeatCredentials {
+ 	return c.hbCreds
+ }
+ 
++// FetchAccountName reads the account holder's current first and last name from
++// GrandSlam fetchUserInfo using the stored heartbeat credentials.
++func (a *Authenticator) FetchAccountName(ctx context.Context, creds HeartbeatCredentials) (string, error) {
++	if strings.TrimSpace(creds.Adsid) == "" || strings.TrimSpace(creds.HbToken) == "" {
++		return "", ErrSessionExpired
++	}
++	if a == nil {
++		return "", errors.New("nil Apple authenticator")
++	}
++	gc, err := a.grandslamContext()
++	if err != nil {
++		return "", err
++	}
++	profile, err := gc.service.FetchUserInfoProfile(httpx.WithPlatform(ctx, gc.platform), creds.Adsid, creds.HbToken, gc.snapshot.Cpd)
++	if err != nil {
++		return "", err
++	}
++	parts := make([]string, 0, 2)
++	if given := strings.TrimSpace(profile.FirstName); given != "" {
++		parts = append(parts, given)
++	}
++	if family := strings.TrimSpace(profile.LastName); family != "" {
++		parts = append(parts, family)
++	}
++	return strings.Join(parts, " "), nil
++}
++
+ // ReportDeviceName sends the device's machine name (or the supplied override)
+ // to GrandSlam postdata on the provisioned device and returns the reported name
+ // and server liveness interval in milliseconds.
+diff --git a/backend/internal/account/session.go b/backend/internal/account/session.go
+index 0373863..409d934 100644
+--- a/backend/internal/account/session.go
++++ b/backend/internal/account/session.go
+@@ -46,6 +46,11 @@ type Session interface {
+ 	VersionInfo(ctx context.Context, appId int64, versionId string, progress func(float64)) (applekit.VersionMetadata, error)
+ }
+ 
++// AccountProfiler is optionally implemented by Apple sessions that can read the App Store account summary.
++type AccountProfiler interface {
++	Profile(ctx context.Context) (applekit.AccountProfile, error)
++}
++
+ // CatalogCacheSession is optionally implemented by Apple sessions that accept cached platform hints.
+ type CatalogCacheSession interface {
+ 	CatalogWithOptions(ctx context.Context, options applekit.CatalogOptions, progress func(float64)) ([]applekit.CatalogApp, error)
+@@ -81,6 +86,12 @@ type HeartbeatSource interface {
+ 	HeartbeatCredentials(session Session) applekit.HeartbeatCredentials
+ }
+ 
++// AccountNameFetcher is optionally implemented by Apple backends that read the
++// current account holder name from GrandSlam fetchUserInfo.
++type AccountNameFetcher interface {
++	FetchAccountName(ctx context.Context, device *applekit.Authenticator, creds applekit.HeartbeatCredentials) (string, error)
++}
++
+ // DeviceNameReporter is optionally implemented by Apple backends that support
+ // reporting or renaming a virtual device via GrandSlam postdata.
+ type DeviceNameReporter interface {
+@@ -140,6 +151,10 @@ func (AppleKit) HeartbeatCredentials(session Session) applekit.HeartbeatCredenti
+ 	return client.HeartbeatCredentials()
+ }
+ 
++func (AppleKit) FetchAccountName(ctx context.Context, device *applekit.Authenticator, creds applekit.HeartbeatCredentials) (string, error) {
++	return device.FetchAccountName(ctx, creds)
++}
++
+ func (AppleKit) ReportDeviceName(ctx context.Context, device *applekit.Authenticator, creds applekit.HeartbeatCredentials, machineName string) (string, int64, error) {
+ 	return device.ReportDeviceName(ctx, creds, machineName)
+ }
+diff --git a/backend/internal/session/accountname.go b/backend/internal/session/accountname.go
+new file mode 100644
+index 0000000..74c8e16
+--- /dev/null
++++ b/backend/internal/session/accountname.go
+@@ -0,0 +1,103 @@
++package session
++
++import (
++	"context"
++	"strings"
++	"time"
++
++	"github.com/hyperion-cs/appleseum/applekit"
++
++	"appleseum/backend/internal/account"
++	"appleseum/backend/internal/fault"
++	"appleseum/backend/internal/rawlog"
++	"appleseum/backend/internal/vault"
++)
++
++const (
++	accountNameTimeout = 10 * time.Second
++)
++
++// fetchGrandSlamAccountName reads the current account holder name from GrandSlam
++// fetchUserInfo. This returns the Apple Account first/last name, unlike the App
++// Store summary nickname, which is the separate name used for app reviews.
++func (w *Workspace) fetchGrandSlamAccountName(ctx context.Context, device *applekit.Authenticator, creds applekit.HeartbeatCredentials) string {
++	fetcher, ok := w.r.cfg.Apple.(account.AccountNameFetcher)
++	if !ok || strings.TrimSpace(creds.Adsid) == "" || strings.TrimSpace(creds.HbToken) == "" {
++		return ""
++	}
++	callCtx, cancel := context.WithTimeout(ctx, accountNameTimeout)
++	defer cancel()
++	name, err := fetcher.FetchAccountName(callCtx, device, creds)
++	if err != nil {
++		rawlog.Log("account_name grandslam fetch failed code=%s error=%s", fault.Of(err), rawlog.Error(err))
++		return ""
++	}
++	return strings.TrimSpace(name)
++}
++
++// fetchAccountSummaryNickname reads the legacy App Store review nickname. It is
++// only a fallback for accounts whose GrandSlam profile has no name yet.
++func (w *Workspace) fetchAccountSummaryNickname(ctx context.Context, session account.Session) string {
++	profiler, ok := session.(account.AccountProfiler)
++	if !ok {
++		return ""
++	}
++	callCtx, cancel := context.WithTimeout(ctx, accountNameTimeout)
++	defer cancel()
++	profile, err := profiler.Profile(callCtx)
++	if err != nil {
++		rawlog.Log("account_name summary fetch failed code=%s error=%s", fault.Of(err), rawlog.Error(err))
++		return ""
++	}
++	return strings.TrimSpace(profile.Nickname)
++}
++
++// refreshAccountName updates the stored account name for sessions whose name was
++// cached before the Apple Account profile was available, at most once per process.
++func (w *Workspace) refreshAccountName(ctx context.Context, identity account.Identity) string {
++	w.mu.Lock()
++	if w.nameChecked == identity.Anch {
++		w.mu.Unlock()
++		return ""
++	}
++	w.nameChecked = identity.Anch
++	w.mu.Unlock()
++
++	sessionKey := w.sessionKey()
++	defer clear(sessionKey)
++	if len(sessionKey) != vault.KeySize {
++		return ""
++	}
++	var name string
++	err := w.callWithAuth(ctx, func(device *applekit.Authenticator, session account.Session) error {
++		creds, credErr := w.readHeartbeatCreds(ctx, sessionKey, identity.Anch)
++		if credErr != nil {
++			rawlog.Log("account_name heartbeat creds unavailable code=%s error=%s", fault.Of(credErr), rawlog.Error(credErr))
++		}
++		name = w.fetchGrandSlamAccountName(ctx, device, creds)
++		if name == "" && strings.TrimSpace(identity.Name) == "" {
++			name = w.fetchAccountSummaryNickname(ctx, session)
++		}
++		return nil
++	})
++	if err != nil || name == "" {
++		return ""
++	}
++	err = w.editSessionVault(context.WithoutCancel(ctx), sessionKey, func(sv *vault.SessionVault) (bool, error) {
++		if sv.Auth == nil || sv.Auth.AccountAnch != identity.Anch || sv.Auth.Name == name {
++			return false, nil
++		}
++		sv.Auth.Name = name
++		return true, nil
++	})
++	if err != nil {
++		rawlog.Log("account_name save failed code=%s error=%s", fault.Of(err), rawlog.Error(err))
++		return ""
++	}
++	w.mu.Lock()
++	if w.identity != nil && w.identity.Anch == identity.Anch {
++		w.identity.Name = name
++	}
++	w.mu.Unlock()
++	return name
++}
+diff --git a/backend/internal/session/login.go b/backend/internal/session/login.go
+index f2ae1c3..0afe3c4 100644
+--- a/backend/internal/session/login.go
++++ b/backend/internal/session/login.go
+@@ -502,6 +502,7 @@ type loginCommitData struct {
+ 	emailOuterKey []byte
+ 	password      string
+ 	loginName     string
++	accountName   string
+ 	secrets       applekit.SessionSecrets
+ 	hbCreds       applekit.HeartbeatCredentials
+ }
+@@ -547,13 +548,24 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
+ 
+ 	dsid := session.OwnerId()
+ 	acct := session.Account()
++	accountName := acct.Name
++	if accountName == "" {
++		accountName = w.fetchGrandSlamAccountName(ctx, st.auth, hbCreds)
++		if accountName == "" {
++			accountName = w.fetchAccountSummaryNickname(ctx, session)
++		}
++		if accountName == "" && automatic && known != nil {
++			accountName = known.Name
++		}
++	}
+ 	canonEmail := vault.NormalizeLogin(acct.Email)
+ 	data := loginCommitData{
+-		sessionKey: sessionKey,
+-		password:   password,
+-		loginName:  cmp.Or(canonEmail, st.login),
+-		secrets:    secrets,
+-		hbCreds:    hbCreds,
++		sessionKey:  sessionKey,
++		password:    password,
++		loginName:   cmp.Or(canonEmail, st.login),
++		accountName: accountName,
++		secrets:     secrets,
++		hbCreds:     hbCreds,
+ 	}
+ 	defer func() {
+ 		data.hbCreds = applekit.HeartbeatCredentials{}
+@@ -835,7 +847,7 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
+ 		Parameters:    params,
+ 		Login:         data.loginName,
+ 		Logins:        slices.Clone(initialLogins),
+-		Name:          acct.Name,
++		Name:          cmp.Or(data.accountName, acct.Name),
+ 		Dsid:          dsid,
+ 		Adsid:         data.hbCreds.Adsid,
+ 		HbToken:       data.hbCreds.HbToken,
+@@ -869,7 +881,7 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
+ 		Dsid:          dsid,
+ 		Login:         data.loginName,
+ 		Logins:        slices.Clone(initialLogins),
+-		Name:          acct.Name,
++		Name:          cmp.Or(data.accountName, acct.Name),
+ 		Parameters:    params,
+ 		DeviceId:      activeDeviceId,
+ 		PasswordSaved: data.password != "",
+diff --git a/backend/internal/session/operations.go b/backend/internal/session/operations.go
+index 17d1e09..343a5bd 100644
+--- a/backend/internal/session/operations.go
++++ b/backend/internal/session/operations.go
+@@ -218,6 +218,10 @@ func (w *Workspace) Profile(ctx context.Context) (wire.ProfileSummary, error) {
+ 	if accountCtx.Err() != nil || gone != nil || now.Anch != identity.Anch {
+ 		return result, fault.SignInRequired
+ 	}
++	// Refresh the account name once per process so Apple Account renames show up.
++	if name := w.refreshAccountName(accountCtx, now); name != "" {
++		now.Name = name
++	}
+ 	result.SignedInAt = account.SignedInAt(now)
+ 	result.PasswordSaved = w.passwordSaved()
+ 	w.mu.Lock()
+diff --git a/backend/internal/session/workspace.go b/backend/internal/session/workspace.go
+index ccd49f0..82a4c36 100644
+--- a/backend/internal/session/workspace.go
++++ b/backend/internal/session/workspace.go
+@@ -62,6 +62,7 @@ type Workspace struct {
+ 	key          []byte
+ 	leases       int
+ 	vaultChecked bool
++	nameChecked  string
+ 	workerLease  bool
+ 	transport    *http.Client
+ 	requests     int
