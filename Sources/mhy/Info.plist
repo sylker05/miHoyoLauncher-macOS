@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>米哈游启动器 macOS 版</string>
+	<string>米哈游启动器</string>
 	<key>CFBundleName</key>
-	<string>米哈游启动器 macOS 版</string>
+	<string>米哈游启动器</string>
 	<key>CFBundleGetInfoString</key>
-	<string>米哈游启动器 macOS 版 by Sylker</string>
+	<string>米哈游启动器 by Sylker</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.mihoyolauncher.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>

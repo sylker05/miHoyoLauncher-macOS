@@ -1,5 +1,6 @@
 .build/
 .claude/
+.workbuddy/
 .swiftpm/
 .DS_Store
 

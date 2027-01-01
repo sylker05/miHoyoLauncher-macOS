@@ -11,7 +11,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 PRODUCT="miHoYoLauncher"
-APP_NAME="米哈游启动器 macOS 版"
+APP_NAME="米哈游启动器"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 OUT_DIR="${OUT_DIR:-$ROOT/dist}"
 APP="$OUT_DIR/$APP_NAME.app"

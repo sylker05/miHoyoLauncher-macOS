@@ -281,7 +281,7 @@ struct mhyLauncher: View {
                     .frame(width: 48, height: 48)
                     .accessibilityHidden(true)
                 if expanded {
-                    Text("米哈游启动器 macOS 版").font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                    Text("米哈游启动器").font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(mhyTheme.secondaryLabel)
@@ -296,7 +296,7 @@ struct mhyLauncher: View {
         .padding(.horizontal, 8)
         .onHover { brandHovered = $0 }
         .help(expanded ? "收起游戏列表" : "展开游戏列表")
-        .accessibilityLabel(expanded ? "米哈游启动器 macOS 版，收起游戏列表" : "米哈游启动器 macOS 版，展开游戏列表")
+        .accessibilityLabel(expanded ? "米哈游启动器，收起游戏列表" : "米哈游启动器，展开游戏列表")
     }
 
     private func sidebarButton(_ title: String, selected: Bool, action: @escaping () -> Void,
@@ -490,7 +490,7 @@ struct mhyLauncher: View {
         } message: {
             Text("请在游戏设置中检查标红的路径。旧版外置目录需先连接硬盘，再迁回启动器目录。")
         }
-        .alert("米哈游启动器 macOS 版", isPresented: Binding(
+        .alert("米哈游启动器", isPresented: Binding(
             get: { library.message != nil },
             set: { if !$0 { library.message = nil } }
         )) {
@@ -575,9 +575,9 @@ final class mhyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.applicationIconImage = mhyDockIcon.make(from: image)
         }
         let menu = NSMenu()
-        let appItem = menu.addItem(withTitle: "米哈游启动器 macOS 版", action: nil, keyEquivalent: "")
+        let appItem = menu.addItem(withTitle: "米哈游启动器", action: nil, keyEquivalent: "")
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "退出米哈游启动器 macOS 版", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出米哈游启动器", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         let windowItem = menu.addItem(withTitle: "窗口", action: nil, keyEquivalent: "")
         let windowMenu = NSMenu(title: "窗口")
@@ -618,7 +618,7 @@ final class mhyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "米哈游启动器 macOS 版"
+        window.title = "米哈游启动器"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none

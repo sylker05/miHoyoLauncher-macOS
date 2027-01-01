@@ -1,4 +1,4 @@
-# 米哈游启动器 macOS 版
+# 米哈游启动器
 
 面向 Apple Silicon Mac 开发的原生米哈游游戏启动器，使用 SwiftUI 与 AppKit 构建。集中管理游戏版本、下载安装、运行设置和本地数据，内置 PlayCover / PlayTools 运行时与 Appleseum 本地下载服务，无需依赖额外工具即可完成游戏下载、砸壳、安装与启动。
 
@@ -56,9 +56,9 @@
 
 ### 演示视频
 
-<video controls width="100%" src="docs/images/12-demo.mp4"></video>
+![演示视频](docs/images/12-demo.gif)
 
-如果视频未在页面中直接播放，可[点击打开演示视频](docs/images/12-demo.mp4)。
+[观看完整演示视频（MP4）](docs/images/12-demo.mp4)
 
 ## 功能特性
 
@@ -107,22 +107,8 @@ Tools/package_app.sh
 产物位于：
 
 ```text
-dist/米哈游启动器 macOS 版.app
+dist/米哈游启动器.app
 ```
-
-需要 Developer ID 签名时传入身份：
-
-```sh
-SIGN_IDENTITY="Developer ID Application: 你的名字 (TEAMID)" Tools/package_app.sh
-```
-
-需要压缩分享 `.app` 时：
-
-```sh
-ditto -c -k --keepParent "dist/米哈游启动器 macOS 版.app" "dist/米哈游启动器-macOS.zip"
-```
-
-> 运行真实应用可能访问网络并读写当前用户的启动器数据。仅验证代码时请使用下方隔离测试环境。
 
 ## 首次使用
 
@@ -202,41 +188,32 @@ ditto -c -k --keepParent "dist/米哈游启动器 macOS 版.app" "dist/米哈游
 | [`Sources/mhyCore`](Sources/mhyCore) | 本地服务管理、商店与下载客户端 |
 | [`Sources/mhyPlayCore`](Sources/mhyPlayCore) | 安装记录、游戏运行环境、窗口设置与 PlayTools 集成 |
 | [`Sources/mhyStorage`](Sources/mhyStorage) | 数据目录与路径校验 |
-| [`Tools`](Tools) | 运行时构建脚本、窗口组件、本地服务补丁与诊断工具 |
+| [`Tools`](Tools) | 运行时构建脚本、窗口组件与本地服务组件 |
 | [`Tests`](Tests) | 单元测试、界面渲染测试与隔离测试应用 |
 
 每次运行测试都应新建隔离目录，避免使用日常账号和游戏数据：
 
 ```sh
-ui_home=$(mktemp -d /private/tmp/launcher-ui.XXXXXX) &&
-  CFFIXED_USER_HOME="$ui_home" MHY_RENDER_DIR="$ui_home/render" \
-  swift test --disable-automatic-resolution
+ui_home=$(mktemp -d /private/tmp/launcher-ui.XXXXXX) && CFFIXED_USER_HOME="$ui_home" MHY_RENDER_DIR="$ui_home/render" \ swift test --disable-automatic-resolution
 ```
 
 只验证窗口布局与 Metal 配置面板时，可将最后一行替换为：
 
 ```sh
-  swift test --disable-automatic-resolution --filter 'testResizableWindow|testBundledWindowComponentLocalizesMetalMenu'
+swift test --disable-automatic-resolution --filter 'testResizableWindow|testBundledWindowComponentLocalizesMetalMenu'
 ```
 
-部分测试需要可用的图形会话和 Metal 设备。界面样张输出至 `$ui_home/render`。隔离测试使用自制应用，不能代替具体游戏的兼容性验证。更多界面行为和复核方法见 [UI_REFERENCE.md](UI_REFERENCE.md)。
-
-版本号查询性能可通过诊断脚本验证：
-
-```sh
-python3 Tools/version_lookup_probe.py --app-id 1143402987 --limit 30
-```
+部分测试需要可用的图形会话和 Metal 设备。界面样张输出至 `$ui_home/render`。隔离测试使用自制应用，不能代替具体游戏的兼容性验证。
 
 ## 许可证与第三方组件
 
 Copyright (c) 2026 Sylker。主项目原创代码采用 [GNU GPL 第 3 版（仅限此版本）](LICENSE)，即 `GPL-3.0-only`。第三方代码、二进制文件与素材不因随项目提供而改用本许可。
 
-- **合并许可文本**：主项目（`GPL-3.0-only`）、PlayCover（`GPL-3.0`）、PlayTools / AKInterface（`AGPL-3.0`）、Appleseum（`Apache-2.0` 及其中 Go 派生代码的 `BSD-3-Clause`）以及 unfairplay、ipatool（均为 `MIT`）的完整许可文本已统一收录在根目录 [LICENSE](LICENSE) 中。
-- **PlayCover**：界面与运行逻辑部分改编自 PlayCover，采用 GPLv3 许可，上游项目：<https://github.com/PlayCover/PlayCover>。
-- **PlayTools / AKInterface**：随包修改版按其 GNU AGPLv3 许可提供。上游版本、修改说明及重建方式见 [NOTICE](Sources/mhyPlayCore/Resources/PlayTools/NOTICE)，对应源码见 [Source.tar.gz](Sources/mhyPlayCore/Resources/PlayTools/Source.tar.gz)。
-- **Appleseum**：项目包含本地服务及[账号名称相关补丁](Tools/appleseum-account-name.patch)。补丁不等同于完整服务源码，再分发前请另行核实服务及其依赖的许可证和对应源码要求。
-- **unfairplay**：<https://github.com/DrWhax/unfairplay>（MIT）。
-- **ipatool**：<https://github.com/majd/ipatool>（MIT）。
-- **商标与素材**：游戏名称、标志、图标、图片、视频及其他第三方内容的权利归各自权利人所有，本项目不授予这些内容的商标或素材使用权。
+- **[PlayCover](https://github.com/PlayCover/PlayCover)**：界面与运行逻辑部分改编自 PlayCover，采用 GPLv3 许可；本项目沿用其受管游戏目录布局（`PlayCover/Installations/`、`PlayTools/`）、Catalyst 游戏安装与重签名、依赖注入流程以及桌面模式插件管理机制。
+- **[PlayTools / AKInterface](https://github.com/PlayCover/PlayTools)**：随包修改版按其 GNU AGPLv3 许可提供；作为游戏进程内的运行与注入层，提供简体中文 Metal 性能菜单与配置面板、直接鼠标输入和原生键盘、按次启动的 iOS 设备型号伪装、原生手柄枚举、插件白名单加载与状态上报、可选原生全屏及可调整窗口适配；上游版本、修改说明及重建方式见 `Sources/mhyPlayCore/Resources/PlayTools/NOTICE`，对应源码见 `Sources/mhyPlayCore/Resources/PlayTools/Source.tar.gz`。
+- **[Appleseum](https://github.com/hyperion-cs/appleseum)**：项目包含经修改的本地下载与账号服务，负责 Apple 账号登录会话、商店与已购版本查询、IPA 下载及本地缓存（含账号名称相关改动），采用 Apache 2.0 许可（其中 Go 派生代码为 BSD-3-Clause）；再分发前请另行核实服务及其依赖的许可证和对应源码要求。
+- **[unfairplay](https://github.com/DrWhax/unfairplay)**：FairPlay 解密与签名校验流程参考实现，本项目砸壳流程中的 SINF 解析、密钥派生、加密页解密及代码签名校验参考其思路，采用 MIT 许可。
+- **[ipatool](https://github.com/majd/ipatool)**：Apple 账号登录（含双重认证）、App Store 版本查询与 IPA 下载协议参考实现，采用 MIT 许可。
+- **[米哈游启动器](https://launcher.mihoyo.com/)**：游戏名称、标志、图标、图片、视频及其他第三方内容的权利归各自权利人所有，本项目不授予这些内容的商标或素材使用权。
 
 本项目仅作为个人学习使用，如有侵权请联系邮箱：sylker@qq.com，我们会及时处理。

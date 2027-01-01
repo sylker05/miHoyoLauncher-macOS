@@ -13,7 +13,7 @@ let package = Package(
     targets: [
         .target(name: "mhyStorage"),
         .target(name: "mhyPlayCore", dependencies: ["mhyStorage"], resources: [.copy("Resources/PlayTools")]),
-        .target(name: "mhyCore", dependencies: ["mhyStorage"], resources: [.copy("Resources/service"), .copy("Resources/decrypt.py")]),
+        .target(name: "mhyCore", dependencies: ["mhyStorage"], resources: [.copy("Resources/service")]),
         .executableTarget(
             name: "mhy",
             dependencies: ["mhyCore", "mhyPlayCore", "mhyStorage"],

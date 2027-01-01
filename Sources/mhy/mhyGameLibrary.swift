@@ -460,7 +460,7 @@ final class mhyLibrary: ObservableObject {
         let outcome = try await mhyIPADown.decrypt(ipa: dumpIPA, client: client) { _ in }
         try Task.checkCancellation()
 
-        // 砸壳报告 json 已在 decrypt.py 端删除；此处再防御性清理可能残留的同名 json
+        // 砸壳不再生成报告 json；此处防御性清理旧版本可能残留的同名文件
         let stem = dumpIPA.deletingPathExtension().lastPathComponent
         let reportJSON = mhyPaths.dump.appendingPathComponent(stem + ".decrypted.json", isDirectory: false)
         try? FileManager.default.removeItem(at: reportJSON)

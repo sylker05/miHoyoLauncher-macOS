@@ -2,9 +2,7 @@ import Foundation
 import mhyStorage
 
 public enum mhyIPADownError: Error, LocalizedError {
-    case missingHelper
-    case pythonMissing
-    case processFailed(Int32, String)
+    case decryptionFailed(String)
     case invalidOutput(String)
     case noSINF
     case invalidSINF(String)
@@ -14,12 +12,8 @@ public enum mhyIPADownError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .missingHelper:
-            return "缺少内置 FairPlay 砸壳脚本。"
-        case .pythonMissing:
-            return "找不到 Python 3.10+（内置砸壳脚本需要）。请安装 Python 3.10 或以上版本。"
-        case .processFailed(let status, let stderr):
-            return "FairPlay 砸壳失败（退出码 \(status)）：\(stderr.suffix(600))"
+        case .decryptionFailed(let detail):
+            return "FairPlay 砸壳失败：\(detail)"
         case .invalidOutput(let detail):
             return "无法解析砸壳结果：\(detail)"
         case .noSINF:
@@ -67,9 +61,6 @@ public enum mhyIPADown {
         progress: @escaping @Sendable (String) async -> Void = { _ in }
     ) async throws -> mhyIPADownOutcome {
         try mhyPaths.require(ipa)
-        guard let script = Bundle.module.url(forResource: "decrypt", withExtension: "py") else {
-            throw mhyIPADownError.missingHelper
-        }
 
         let state = try await client.state()
         guard let account = state.account else {
@@ -104,7 +95,7 @@ public enum mhyIPADown {
 
         await progress("凭据已在内存中生成，正在砸壳")
         let result = try await Task.detached(priority: .userInitiated) {
-            try runDecryptor(ipa: ipa, credential: credential, script: script)
+            try runDecryptor(ipa: ipa, credential: credential)
         }.value
         let output = URL(fileURLWithPath: result.outputPath).standardizedFileURL
         let inputDirectory = ipa.deletingLastPathComponent().standardizedFileURL
@@ -241,86 +232,17 @@ public enum mhyIPADown {
         throw mhyError("等待 FairPlay 密钥超时（5 分钟），请重试。")
     }
 
-    private static func pythonPath() -> String? {
-        var candidates: [String] = []
-        if let override = ProcessInfo.processInfo.environment["SYLKER_PYTHON"], !override.isEmpty {
-            candidates.append(override)
+    private static func runDecryptor(ipa: URL, credential: Data) throws -> DecryptResult {
+        do {
+            let result = try mhyFairPlay.decrypt(ipa: ipa, credential: [UInt8](credential))
+            return DecryptResult(outputPath: result.outputURL.path, sha: result.outputSHA256,
+                                 encryptedImages: result.encryptedImages,
+                                 decryptedPages: result.decryptedPages, reportPath: nil)
+        } catch let error as mhyFairPlayError {
+            throw mhyIPADownError.decryptionFailed(error.message)
+        } catch {
+            throw mhyIPADownError.decryptionFailed(error.localizedDescription)
         }
-        let frameworkRoot = "/Library/Frameworks/Python.framework/Versions"
-        if let versions = try? FileManager.default.contentsOfDirectory(atPath: frameworkRoot) {
-            candidates += versions.filter { $0 != "Current" }
-                .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
-                .map { "\(frameworkRoot)/\($0)/bin/python3" }
-        }
-        candidates += ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: candidate)
-            process.arguments = ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            if (try? process.run()) != nil {
-                process.waitUntilExit()
-                if process.terminationStatus == 0 { return candidate }
-            }
-        }
-        return nil
-    }
-
-    private static func runDecryptor(ipa: URL, credential: Data, script: URL) throws -> DecryptResult {
-        guard let python = pythonPath() else { throw mhyIPADownError.pythonMissing }
-        let fm = FileManager.default
-        let work = mhyPaths.downloads.appendingPathComponent("mhy-ipadown-\(UUID().uuidString)", isDirectory: true)
-        try mhyPaths.require(work, allowMissing: true)
-        try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: work) }
-        let scriptCopy = work.appendingPathComponent("decrypt.py")
-        let credentialFile = work.appendingPathComponent("credential.bin")
-        try fm.copyItem(at: script, to: scriptCopy)
-        try credential.write(to: credentialFile, options: [.atomic])
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: credentialFile.path)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = [scriptCopy.path, ipa.path]
-        process.currentDirectoryURL = work
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        for key in ["HOME", "CFFIXED_USER_HOME", "TMPDIR"] { environment[key] = work.path }
-        process.environment = environment
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        try process.run()
-        let group = DispatchGroup()
-        let outputBox = LockedData()
-        let errorBox = LockedData()
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            outputBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errorBox.set(errPipe.fileHandleForReading.readDataToEndOfFile())
-            group.leave()
-        }
-        group.wait()
-        process.waitUntilExit()
-        let stderr = String(decoding: errorBox.value, as: UTF8.self)
-        guard process.terminationStatus == 0 else {
-            throw mhyIPADownError.processFailed(process.terminationStatus, stderr)
-        }
-        guard let object = try? JSONSerialization.jsonObject(with: outputBox.value) as? [String: Any],
-              let output = object["OutputPath"] as? String,
-              let sha = object["OutputSHA256"] as? String else {
-            throw mhyIPADownError.invalidOutput(String(decoding: outputBox.value, as: UTF8.self))
-        }
-        return DecryptResult(outputPath: output, sha: sha,
-                             encryptedImages: object["EncryptedImages"] as? Int ?? 0,
-                             decryptedPages: object["DecryptedPages"] as? Int ?? 0,
-                             reportPath: object["ReportPath"] as? String)
     }
 
     private final class LockedData: @unchecked Sendable {
